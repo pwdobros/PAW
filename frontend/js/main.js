@@ -15,9 +15,18 @@ const submitButton = document.querySelector("#submit-button");
 const taskList = document.querySelector("#task-list");
 const statusFilter = document.querySelector("#status-filter");
 
+const PROJECT_ID = 1;
+
 function describeError(error) {
   if (error instanceof ApiError) {
-    return `Serwer odrzucił żądanie (${error.status}): ${error.message}`;
+    let message = `Serwer odrzucił żądanie (${error.status}): ${error.message}`;
+    if (error.errors && error.errors.length > 0) {
+      const fieldErrors = error.errors
+        .map((e) => `${e.field}: ${e.message}`)
+        .join("\n");
+      message += `\n${fieldErrors}`;
+    }
+    return message;
   }
   return "Brak połączenia z API. Sprawdź, czy serwer działa.";
 }
@@ -25,7 +34,10 @@ function describeError(error) {
 async function loadTasks() {
   showListLoading();
   try {
-    const { items, totalHeader } = await fetchTasks(statusFilter.value);
+    const { items, totalHeader } = await fetchTasks({
+      projectId: PROJECT_ID,
+      status: statusFilter.value,
+    });
     renderTasks(items);
     renderTotal(totalHeader);
     hideListStatus();
@@ -42,6 +54,7 @@ form.addEventListener("submit", async (event) => {
   submitButton.disabled = true;
   try {
     await createTask({
+      project_id: PROJECT_ID,
       title: data.get("title"),
       priority: data.get("priority"),
     });
