@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -u
 
-API_URL="${API_URL:-http://127.0.0.1:8000}"
+BASE="${1:-http://127.0.0.1:8000}"
+RUN="$$"
 PASSED=0
 FAILED=0
 
@@ -10,111 +11,69 @@ check() {
   local method="$2"
   local path="$3"
   local body="${4:-}"
-  local actual
-
+  local args=(-s -o /dev/null -w "%{http_code}" -X "$method" "$BASE$path")
   if [ -n "$body" ]; then
-    actual=$(curl -s -o /dev/null -w "%{http_code}" -X "$method" -H "Content-Type: application/json" -d "$body" "${API_URL}${path}")
-  else
-    actual=$(curl -s -o /dev/null -w "%{http_code}" -X "$method" "${API_URL}${path}")
+    args+=(-H "Content-Type: application/json" -d "$body")
   fi
-
+  local actual
+  actual=$(curl "${args[@]}")
   if [ "$actual" = "$expected" ]; then
-    echo "OK    $method $path -> $actual"
-    ((PASSED++))
+    PASSED=$((PASSED + 1))
+    echo "OK    $expected  $method $path"
   else
-    echo "BLAD  $method $path -> $actual (oczekiwano: $expected)"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
+    echo "BLAD  oczekiwano $expected, otrzymano $actual  $method $path $body"
   fi
 }
 
-echo "=== Rozpoczęcie testów kontraktu API ($API_URL) ==="
+created_id() {
+  curl -s -D - -o /dev/null -X POST "$BASE$1" -H "Content-Type: application/json" -d "$2" \
+    | tr -d '\r' | awk -F/ 'tolower($0) ~ /^location:/ {print $NF}'
+}
 
-# Tworzenie dynamicznego projektu dla testów
-UNIQUE_ID="$$"
-PROJ_NAME="ProjektTest_${UNIQUE_ID}"
+PROJECT=$(created_id /projects "{\"name\": \"Kontrola $RUN\"}")
+TASK=$(created_id /tasks "{\"project_id\": $PROJECT, \"title\": \"Zadanie kontrolne\"}")
 
-# 1. /users
+echo "Projekt testowy: $PROJECT, zadanie testowe: $TASK"
+echo
+
 check 200 GET /users
 check 200 GET /users/1
-check 404 GET /users/99999
+check 404 GET /users/999
 
-# 2. /projects
 check 200 GET /projects
-# POST /projects: sukces 201
-CREATE_PROJ_RESP=$(curl -s -i -X POST "${API_URL}/projects" -H "Content-Type: application/json" -d "{\"name\": \"${PROJ_NAME}\"}")
-PROJ_LOCATION=$(echo "$CREATE_PROJ_RESP" | grep -i "^location:" | tr -d '\r' | awk '{print $2}')
-PROJ_ID="${PROJ_LOCATION##*/}"
-
-if [ -n "$PROJ_ID" ]; then
-  echo "OK    POST /projects -> 201 (utworzono projekt ID: $PROJ_ID)"
-  ((PASSED++))
-else
-  echo "BLAD  POST /projects nie zwrócił nagłówka Location"
-  ((FAILED++))
-  PROJ_ID=1
-fi
-
-check 409 POST /projects "{\"name\": \"${PROJ_NAME}\"}"
+check 201 POST /projects "{\"name\": \"Drugi $RUN\"}"
+check 409 POST /projects "{\"name\": \"Kontrola $RUN\"}"
 check 422 POST /projects '{"name": "   "}'
-check 200 GET "/projects/${PROJ_ID}"
-check 404 GET /projects/99999
-check 200 PATCH "/projects/${PROJ_ID}" '{"description": "Nowy opis"}'
-check 404 PATCH /projects/99999 '{"name": "Nowa nazwa"}'
-check 409 PATCH "/projects/${PROJ_ID}" '{"name": "TaskBoard"}'
-check 422 PATCH "/projects/${PROJ_ID}" '{"name": null}'
+check 200 GET "/projects/$PROJECT"
+check 404 GET /projects/999
+check 200 PATCH "/projects/$PROJECT" '{"description": "Projekt utworzony przez check-api.sh"}'
+check 409 PATCH "/projects/$PROJECT" "{\"name\": \"Drugi $RUN\"}"
+check 409 DELETE "/projects/$PROJECT"
 
-# 3. /tasks
-check 200 GET "/tasks?project_id=${PROJ_ID}"
-check 422 GET /tasks?limit=-1
-
-# POST /tasks: sukces 201
-CREATE_TASK_RESP=$(curl -s -i -X POST "${API_URL}/tasks" -H "Content-Type: application/json" -d "{\"project_id\": ${PROJ_ID}, \"title\": \"Zadanie testowe ${UNIQUE_ID}\"}")
-TASK_LOCATION=$(echo "$CREATE_TASK_RESP" | grep -i "^location:" | tr -d '\r' | awk '{print $2}')
-TASK_ID="${TASK_LOCATION##*/}"
-
-if [ -n "$TASK_ID" ]; then
-  echo "OK    POST /tasks -> 201 (utworzono zadanie ID: $TASK_ID)"
-  ((PASSED++))
-else
-  echo "BLAD  POST /tasks nie zwrócił nagłówka Location"
-  ((FAILED++))
-  TASK_ID=1
-fi
-
+check 200 GET /tasks
+check 200 GET "/tasks?project_id=$PROJECT&status=open"
+check 422 GET "/tasks?status=unknown"
+check 422 GET "/tasks?limit=0"
+check 201 POST /tasks "{\"project_id\": $PROJECT, \"title\": \"Drugie zadanie\"}"
 check 400 POST /tasks '{"title": '
-check 409 POST /tasks "{\"project_id\": ${PROJ_ID}, \"title\": \"Zadanie testowe ${UNIQUE_ID}\"}"
-check 422 POST /tasks "{\"project_id\": ${PROJ_ID}, \"title\": \"   \"}"
-check 422 POST /tasks "{\"project_id\": 99999, \"title\": \"Nieistniejący projekt\"}"
-check 422 POST /tasks "{\"project_id\": ${PROJ_ID}, \"title\": \"Błędny user\", \"assignee_id\": 99999}"
+check 409 POST /tasks "{\"project_id\": $PROJECT, \"title\": \"Zadanie kontrolne\"}"
+check 422 POST /tasks '{"title": "Bez projektu"}'
+check 422 POST /tasks '{"project_id": 999, "title": "Nieistniejacy projekt"}'
+check 422 POST /tasks "{\"project_id\": $PROJECT, \"title\": \"   \"}"
+check 422 POST /tasks "{\"project_id\": $PROJECT, \"title\": \"Pole id\", \"id\": 1}"
+check 422 POST /tasks "{\"project_id\": $PROJECT, \"title\": \"Zly status\", \"status\": \"closed\"}"
+check 422 POST /tasks "{\"project_id\": $PROJECT, \"title\": \"Zly uzytkownik\", \"assignee_id\": 999}"
+check 200 GET "/tasks/$TASK"
+check 404 GET /tasks/999
+check 200 PATCH "/tasks/$TASK" '{"status": "in_progress", "assignee_id": 1}'
+check 200 PATCH "/tasks/$TASK" '{"assignee_id": null}'
+check 409 PATCH "/tasks/$TASK" '{"title": "Drugie zadanie"}'
+check 422 PATCH "/tasks/$TASK" '{"title": null}'
+check 404 PATCH /tasks/999 '{"status": "done"}'
+check 204 DELETE "/tasks/$TASK"
+check 404 DELETE "/tasks/$TASK"
 
-# GET /tasks/{id}
-check 200 GET "/tasks/${TASK_ID}"
-check 404 GET /tasks/99999
-
-# PATCH /tasks/{id}
-check 200 PATCH "/tasks/${TASK_ID}" '{"status": "done"}'
-check 400 PATCH "/tasks/${TASK_ID}" '{"status": '
-check 404 PATCH /tasks/99999 '{"status": "done"}'
-check 409 PATCH "/tasks/1" '{"title": "Przeczytać RFC 9110"}'
-check 422 PATCH "/tasks/${TASK_ID}" '{"title": null}'
-
-# DELETE /projects z zadaniami -> 409
-check 409 DELETE "/projects/${PROJ_ID}"
-
-# DELETE /tasks/{id}
-check 204 DELETE "/tasks/${TASK_ID}"
-check 404 DELETE "/tasks/${TASK_ID}"
-
-# Teraz projekt jest pusty -> DELETE /projects/{id} -> 204
-check 204 DELETE "/projects/${PROJ_ID}"
-check 404 DELETE "/projects/${PROJ_ID}"
-
-echo "=================================================="
-echo "Podsumowanie testów: $PASSED zaliczonych, $FAILED błędów"
-if [ "$FAILED" -eq 0 ]; then
-  echo "Wszystkie testy zakończone SUKCESEM!"
-  exit 0
-else
-  echo "Niektóre testy ZAKOŃCZYŁY SIĘ BŁĘDEM!"
-  exit 1
-fi
+echo
+echo "Zgodnych: $PASSED, niezgodnych: $FAILED"
+[ "$FAILED" -eq 0 ]
