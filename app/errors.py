@@ -8,6 +8,20 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.schemas import Problem
 
 
+class NotFoundError(Exception):
+    pass
+
+
+class ConflictError(Exception):
+    pass
+
+
+class InvalidReferenceError(Exception):
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__(message)
+        self.field = field
+
+
 def problem(
     status: int,
     detail: str,
@@ -41,6 +55,22 @@ def validation_exception_handler(request: Request, exc: RequestValidationError) 
     return problem(422, "Dane wejściowe nie spełniają kontraktu API", errors)
 
 
+def not_found_handler(request: Request, exc: NotFoundError) -> JSONResponse:
+    return problem(404, str(exc))
+
+
+def conflict_handler(request: Request, exc: ConflictError) -> JSONResponse:
+    return problem(409, str(exc))
+
+
+def invalid_reference_handler(request: Request, exc: InvalidReferenceError) -> JSONResponse:
+    errors = [{"location": "body", "field": exc.field, "message": str(exc)}]
+    return problem(422, "Dane wejściowe nie spełniają kontraktu API", errors)
+
+
 def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(NotFoundError, not_found_handler)
+    app.add_exception_handler(ConflictError, conflict_handler)
+    app.add_exception_handler(InvalidReferenceError, invalid_reference_handler)

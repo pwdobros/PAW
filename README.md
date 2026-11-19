@@ -50,6 +50,19 @@ wpisany w konfiguracji CORS. Adres `http://localhost:5500` jest innym origin.
 - Odwołanie w ciele żądania do nieistniejącego projektu lub użytkownika to 422, a nie 404.
 - Wszystkie błędy mają format Problem Details (RFC 9457).
 
+## Struktura backendu
+
+| Moduł | Odpowiedzialność |
+|---|---|
+| `routers/` | jak zasób wygląda w HTTP: ścieżka, metoda, status, nagłówki |
+| `schemas.py` | jak wyglądają dane na granicy systemu |
+| `services.py` | jakie reguły obowiązują w domenie |
+| `storage.py` | gdzie są dane |
+| `dependencies.py` | kto dostarcza endpointom serwisy i magazyn |
+| `errors.py` | jak błąd zamienia się w odpowiedź HTTP |
+| `config.py` | co zależy od środowiska uruchomienia |
+| `main.py` | jak te elementy składają się w aplikację |
+
 ## Frontend
 
 | Plik | Odpowiedzialność |

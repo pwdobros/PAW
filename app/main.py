@@ -1,48 +1,13 @@
-from itertools import count
-from typing import Annotated
-
-from fastapi import FastAPI, HTTPException, Query, Response
-from fastapi.exceptions import RequestValidationError
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.config import settings
 from app.errors import register_error_handlers
-from app.schemas import (
-    Problem,
-    ProjectCreate,
-    ProjectOut,
-    ProjectUpdate,
-    Status,
-    TaskCreate,
-    TaskOut,
-    TaskPage,
-    TaskUpdate,
-    UserOut,
-)
-
-USERS: dict[int, dict] = {
-    1: {"id": 1, "name": "Anna Nowak", "email": "anna.nowak@example.com"},
-    2: {"id": 2, "name": "Jan Kowalski", "email": "jan.kowalski@example.com"},
-    3: {"id": 3, "name": "Ewa Wiśniewska", "email": "ewa.wisniewska@example.com"},
-}
-
-PROJECTS: dict[int, dict] = {
-    1: {"id": 1, "name": "TaskBoard", "description": "Aplikacja rozwijana na laboratoriach"},
-    2: {"id": 2, "name": "Praca dyplomowa", "description": None},
-}
-
-TASKS: dict[int, dict] = {
-    1: {"id": 1, "project_id": 1, "title": "Przygotować środowisko", "status": "done", "priority": "high", "assignee_id": 1},
-    2: {"id": 2, "project_id": 1, "title": "Przeczytać RFC 9110", "status": "in_progress", "priority": "medium", "assignee_id": 2},
-    3: {"id": 3, "project_id": 1, "title": "Zaprojektować API", "status": "open", "priority": "low", "assignee_id": None},
-    4: {"id": 4, "project_id": 2, "title": "Wybrać temat", "status": "open", "priority": "high", "assignee_id": 3},
-}
-
-next_project_id = count(3)
-next_task_id = count(5)
-
+from app.routers import projects, tasks, users
+from app.schemas import Problem
 
 app = FastAPI(
-    title="TaskBoard",
+    title=settings.app_title,
     responses={
         400: {"model": Problem},
         404: {"model": Problem},
@@ -53,46 +18,16 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:5500"],
+    allow_origins=settings.cors_origins,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     expose_headers=["X-Total-Count"],
 )
 
 register_error_handlers(app)
 
-
-def invalid_reference(field: str, message: str) -> RequestValidationError:
-    return RequestValidationError([{"type": "invalid_reference", "loc": ("body", field), "msg": message}])
-
-
-def get_project_or_404(project_id: int) -> dict:
-    project = PROJECTS.get(project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail=f"Projekt {project_id} nie istnieje")
-    return project
-
-
-def project_out(project: dict) -> dict:
-    task_count = sum(1 for task in TASKS.values() if task["project_id"] == project["id"])
-    return {**project, "task_count": task_count}
-
-
-def get_task_or_404(task_id: int) -> dict:
-    task = TASKS.get(task_id)
-    if task is None:
-        raise HTTPException(status_code=404, detail=f"Zadanie {task_id} nie istnieje")
-    return task
-
-
-def check_unique_title(project_id: int, title: str, task_id: int | None = None) -> None:
-    for task in TASKS.values():
-        if task["project_id"] == project_id and task["title"] == title and task["id"] != task_id:
-            raise HTTPException(status_code=409, detail="Zadanie o tym tytule już istnieje w projekcie")
-
-
-def check_assignee(assignee_id: int | None) -> None:
-    if assignee_id is not None and assignee_id not in USERS:
-        raise invalid_reference("assignee_id", f"Użytkownik {assignee_id} nie istnieje")
+app.include_router(users.router)
+app.include_router(projects.router)
+app.include_router(tasks.router)
 
 
 @app.get("/")
@@ -103,113 +38,3 @@ def root():
 @app.get("/health")
 def health():
     return {"status": "ok"}
-
-
-@app.get("/users", response_model=list[UserOut])
-def list_users():
-    return list(USERS.values())
-
-
-@app.get("/users/{user_id}", response_model=UserOut)
-def get_user(user_id: int):
-    user = USERS.get(user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail=f"Użytkownik {user_id} nie istnieje")
-    return user
-
-
-@app.get("/projects", response_model=list[ProjectOut])
-def list_projects():
-    return [project_out(project) for project in PROJECTS.values()]
-
-
-@app.post("/projects", status_code=201, response_model=ProjectOut)
-def create_project(payload: ProjectCreate, response: Response):
-    if any(project["name"] == payload.name for project in PROJECTS.values()):
-        raise HTTPException(status_code=409, detail="Projekt o tej nazwie już istnieje")
-    project_id = next(next_project_id)
-    project = {"id": project_id, **payload.model_dump()}
-    PROJECTS[project_id] = project
-    response.headers["Location"] = f"/projects/{project_id}"
-    return project_out(project)
-
-
-@app.get("/projects/{project_id}", response_model=ProjectOut)
-def get_project(project_id: int):
-    return project_out(get_project_or_404(project_id))
-
-
-@app.patch("/projects/{project_id}", response_model=ProjectOut)
-def update_project(project_id: int, payload: ProjectUpdate):
-    project = get_project_or_404(project_id)
-    changes = payload.model_dump(exclude_unset=True)
-    if "name" in changes:
-        for p in PROJECTS.values():
-            if p["name"] == changes["name"] and p["id"] != project_id:
-                raise HTTPException(status_code=409, detail="Projekt o tej nazwie już istnieje")
-    project.update(changes)
-    return project_out(project)
-
-
-@app.delete("/projects/{project_id}", status_code=204)
-def delete_project(project_id: int):
-    project = get_project_or_404(project_id)
-    has_tasks = any(task["project_id"] == project_id for task in TASKS.values())
-    if has_tasks:
-        raise HTTPException(status_code=409, detail="Nie można usunąć projektu zawierającego zadania")
-    del PROJECTS[project_id]
-
-
-@app.get("/tasks", response_model=TaskPage)
-def list_tasks(
-    response: Response,
-    status: Status | None = None,
-    project_id: int | None = None,
-    assignee_id: int | None = None,
-    limit: Annotated[int, Query(ge=1, le=100)] = 20,
-):
-    items = list(TASKS.values())
-    if status is not None:
-        items = [task for task in items if task["status"] == status]
-    if project_id is not None:
-        items = [task for task in items if task["project_id"] == project_id]
-    if assignee_id is not None:
-        items = [task for task in items if task["assignee_id"] == assignee_id]
-    response.headers["X-Total-Count"] = str(len(items))
-    return {"items": items[:limit], "total": len(items)}
-
-
-@app.post("/tasks", status_code=201, response_model=TaskOut)
-def create_task(payload: TaskCreate, response: Response):
-    if payload.project_id not in PROJECTS:
-        raise invalid_reference("project_id", f"Projekt {payload.project_id} nie istnieje")
-    check_assignee(payload.assignee_id)
-    check_unique_title(payload.project_id, payload.title)
-    task_id = next(next_task_id)
-    task = {"id": task_id, **payload.model_dump()}
-    TASKS[task_id] = task
-    response.headers["Location"] = f"/tasks/{task_id}"
-    return task
-
-
-@app.get("/tasks/{task_id}", response_model=TaskOut)
-def get_task(task_id: int):
-    return get_task_or_404(task_id)
-
-
-@app.patch("/tasks/{task_id}", response_model=TaskOut)
-def update_task(task_id: int, payload: TaskUpdate):
-    task = get_task_or_404(task_id)
-    changes = payload.model_dump(exclude_unset=True)
-    if "title" in changes:
-        check_unique_title(task["project_id"], changes["title"], task_id)
-    if "assignee_id" in changes:
-        check_assignee(changes["assignee_id"])
-    task.update(changes)
-    return task
-
-
-@app.delete("/tasks/{task_id}", status_code=204)
-def delete_task(task_id: int):
-    get_task_or_404(task_id)
-    del TASKS[task_id]
