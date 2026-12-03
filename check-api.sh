@@ -55,6 +55,8 @@ check 200 GET /tasks
 check 200 GET "/tasks?project_id=$PROJECT&status=open"
 check 422 GET "/tasks?status=unknown"
 check 422 GET "/tasks?limit=0"
+check 200 GET "/tasks?limit=2&offset=2"
+check 422 GET "/tasks?offset=-1"
 check 201 POST /tasks "{\"project_id\": $PROJECT, \"title\": \"Drugie zadanie\"}"
 check 400 POST /tasks '{"title": '
 check 409 POST /tasks "{\"project_id\": $PROJECT, \"title\": \"Zadanie kontrolne\"}"

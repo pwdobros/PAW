@@ -1,17 +1,21 @@
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
 from app.errors import ConflictError, InvalidReferenceError, NotFoundError
+from app.models import Project, Task, User
 from app.schemas import (
     ProjectCreate,
+    ProjectOut,
     ProjectUpdate,
     Status,
     TaskCreate,
     TaskUpdate,
 )
-from app.storage import Storage
 
 
 class TaskService:
-    def __init__(self, storage: Storage) -> None:
-        self.storage = storage
+    def __init__(self, session: Session) -> None:
+        self.session = session
 
     def list_tasks(
         self,
@@ -19,98 +23,131 @@ class TaskService:
         project_id: int | None = None,
         assignee_id: int | None = None,
         limit: int = 20,
-    ) -> tuple[list[dict], int]:
-        items = list(self.storage.tasks.values())
+        offset: int = 0,
+    ) -> tuple[list[Task], int]:
+        query = select(Task)
         if status is not None:
-            items = [task for task in items if task["status"] == status]
+            query = query.where(Task.status == status)
         if project_id is not None:
-            items = [task for task in items if task["project_id"] == project_id]
+            query = query.where(Task.project_id == project_id)
         if assignee_id is not None:
-            items = [task for task in items if task["assignee_id"] == assignee_id]
-        return items[:limit], len(items)
+            query = query.where(Task.assignee_id == assignee_id)
+        total = self.session.scalar(select(func.count()).select_from(query.subquery())) or 0
+        items = self.session.scalars(query.order_by(Task.id).limit(limit).offset(offset)).all()
+        return list(items), total
 
-    def get_task(self, task_id: int) -> dict:
-        task = self.storage.tasks.get(task_id)
+    def get_task(self, task_id: int) -> Task:
+        task = self.session.get(Task, task_id)
         if task is None:
             raise NotFoundError(f"Zadanie {task_id} nie istnieje")
         return task
 
-    def create_task(self, data: TaskCreate) -> dict:
-        if data.project_id not in self.storage.projects:
+    def create_task(self, data: TaskCreate) -> Task:
+        if self.session.get(Project, data.project_id) is None:
             raise InvalidReferenceError("project_id", f"Projekt {data.project_id} nie istnieje")
         self._ensure_assignee_exists(data.assignee_id)
         self._ensure_unique_title(data.project_id, data.title)
-        task_id = next(self.storage.next_task_id)
-        task = {"id": task_id, **data.model_dump()}
-        self.storage.tasks[task_id] = task
+        task = Task(**data.model_dump())
+        self.session.add(task)
+        self.session.commit()
         return task
 
-    def update_task(self, task_id: int, data: TaskUpdate) -> dict:
+    def update_task(self, task_id: int, data: TaskUpdate) -> Task:
         task = self.get_task(task_id)
-        updates = data.model_dump(exclude_unset=True)
-        if "title" in updates:
-            self._ensure_unique_title(task["project_id"], updates["title"], task_id=task_id)
-        if "assignee_id" in updates:
-            self._ensure_assignee_exists(updates["assignee_id"])
-        task.update(updates)
+        changes = data.model_dump(exclude_unset=True)
+        if "assignee_id" in changes:
+            self._ensure_assignee_exists(changes["assignee_id"])
+        if "title" in changes:
+            self._ensure_unique_title(task.project_id, changes["title"], task_id)
+        for field, value in changes.items():
+            setattr(task, field, value)
+        self.session.commit()
         return task
 
     def delete_task(self, task_id: int) -> None:
-        self.get_task(task_id)
-        del self.storage.tasks[task_id]
+        task = self.get_task(task_id)
+        self.session.delete(task)
+        self.session.commit()
 
     def _ensure_assignee_exists(self, assignee_id: int | None) -> None:
-        if assignee_id is not None and assignee_id not in self.storage.users:
+        if assignee_id is not None and self.session.get(User, assignee_id) is None:
             raise InvalidReferenceError("assignee_id", f"Użytkownik {assignee_id} nie istnieje")
 
     def _ensure_unique_title(self, project_id: int, title: str, task_id: int | None = None) -> None:
-        for other_id, task in self.storage.tasks.items():
-            if task["project_id"] == project_id and task["title"] == title and other_id != task_id:
-                raise ConflictError("Zadanie o tym tytule już istnieje w projekcie")
+        other = self.session.scalar(
+            select(Task).where(Task.project_id == project_id, Task.title == title)
+        )
+        if other is not None and other.id != task_id:
+            raise ConflictError("Zadanie o tym tytule już istnieje w projekcie")
 
 
 class ProjectService:
-    def __init__(self, storage: Storage) -> None:
-        self.storage = storage
+    def __init__(self, session: Session) -> None:
+        self.session = session
 
-    def _get_or_raise(self, project_id: int) -> dict:
-        project = self.storage.projects.get(project_id)
+    def list_projects(self) -> list[ProjectOut]:
+        query = (
+            select(Project, func.count(Task.id))
+            .outerjoin(Project.tasks)
+            .group_by(Project.id)
+            .order_by(Project.id)
+        )
+        return [
+            self._to_out(project, task_count)
+            for project, task_count in self.session.execute(query)
+        ]
+
+    def get_project(self, project_id: int) -> ProjectOut:
+        project = self._get_or_raise(project_id)
+        return self._to_out(project, self._count_tasks(project_id))
+
+    def create_project(self, data: ProjectCreate) -> ProjectOut:
+        self._ensure_unique_name(data.name)
+        project = Project(**data.model_dump())
+        self.session.add(project)
+        self.session.commit()
+        return self._to_out(project, 0)
+
+    def update_project(self, project_id: int, data: ProjectUpdate) -> ProjectOut:
+        project = self._get_or_raise(project_id)
+        changes = data.model_dump(exclude_unset=True)
+        if "name" in changes:
+            self._ensure_unique_name(changes["name"], project_id)
+        for field, value in changes.items():
+            setattr(project, field, value)
+        self.session.commit()
+        return self._to_out(project, self._count_tasks(project_id))
+
+    def delete_project(self, project_id: int) -> None:
+        project = self._get_or_raise(project_id)
+        if self._count_tasks(project_id) > 0:
+            raise ConflictError("Projekt zawiera zadania i nie może zostać usunięty")
+        self.session.delete(project)
+        self.session.commit()
+
+    def _get_or_raise(self, project_id: int) -> Project:
+        project = self.session.get(Project, project_id)
         if project is None:
             raise NotFoundError(f"Projekt {project_id} nie istnieje")
         return project
 
-    def _with_task_count(self, project: dict) -> dict:
-        task_count = sum(1 for task in self.storage.tasks.values() if task["project_id"] == project["id"])
-        return {**project, "task_count": task_count}
-
-    def list_projects(self) -> list[dict]:
-        return [self._with_task_count(project) for project in self.storage.projects.values()]
-
-    def get_project(self, project_id: int) -> dict:
-        project = self._get_or_raise(project_id)
-        return self._with_task_count(project)
-
-    def create_project(self, data: ProjectCreate) -> dict:
-        if any(project["name"] == data.name for project in self.storage.projects.values()):
+    def _ensure_unique_name(self, name: str, project_id: int | None = None) -> None:
+        other = self.session.scalar(select(Project).where(Project.name == name))
+        if other is not None and other.id != project_id:
             raise ConflictError("Projekt o tej nazwie już istnieje")
-        project_id = next(self.storage.next_project_id)
-        project = {"id": project_id, **data.model_dump()}
-        self.storage.projects[project_id] = project
-        return self._with_task_count(project)
 
-    def update_project(self, project_id: int, data: ProjectUpdate) -> dict:
-        project = self._get_or_raise(project_id)
-        changes = data.model_dump(exclude_unset=True)
-        if "name" in changes:
-            for other_id, p in self.storage.projects.items():
-                if p["name"] == changes["name"] and other_id != project_id:
-                    raise ConflictError("Projekt o tej nazwie już istnieje")
-        project.update(changes)
-        return self._with_task_count(project)
+    def _count_tasks(self, project_id: int) -> int:
+        return (
+            self.session.scalar(
+                select(func.count()).select_from(Task).where(Task.project_id == project_id)
+            )
+            or 0
+        )
 
-    def delete_project(self, project_id: int) -> None:
-        self._get_or_raise(project_id)
-        has_tasks = any(task["project_id"] == project_id for task in self.storage.tasks.values())
-        if has_tasks:
-            raise ConflictError("Projekt zawiera zadania i nie może zostać usunięty")
-        del self.storage.projects[project_id]
+    def _to_out(self, project: Project, task_count: int) -> ProjectOut:
+        return ProjectOut(
+            id=project.id,
+            name=project.name,
+            description=project.description,
+            task_count=task_count,
+        )

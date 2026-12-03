@@ -16,8 +16,9 @@ def list_tasks(
     project_id: int | None = None,
     assignee_id: int | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    items, total = service.list_tasks(status, project_id, assignee_id, limit)
+    items, total = service.list_tasks(status, project_id, assignee_id, limit, offset)
     response.headers["X-Total-Count"] = str(total)
     return {"items": items, "total": total}
 
@@ -25,7 +26,7 @@ def list_tasks(
 @router.post("", status_code=201, response_model=TaskOut)
 def create_task(payload: TaskCreate, response: Response, service: TaskServiceDep):
     task = service.create_task(payload)
-    response.headers["Location"] = f"/tasks/{task['id']}"
+    response.headers["Location"] = f"/tasks/{task.id}"
     return task
 
 

@@ -14,7 +14,7 @@ def list_projects(service: ProjectServiceDep):
 @router.post("", status_code=201, response_model=ProjectOut)
 def create_project(payload: ProjectCreate, response: Response, service: ProjectServiceDep):
     project = service.create_project(payload)
-    response.headers["Location"] = f"/projects/{project['id']}"
+    response.headers["Location"] = f"/projects/{project.id}"
     return project
 
 
