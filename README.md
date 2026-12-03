@@ -31,22 +31,13 @@ uv run alembic upgrade head
 uv run python -m app.seed
 ```
 
-3. API:
+3. Aplikacja (API oraz frontend pod jednym adresem):
 
 ```bash
 uv run fastapi dev app/main.py
 ```
 
-4. Frontend, w drugim terminalu:
-
-```bash
-uv run python -m http.server 5500 --bind 127.0.0.1 --directory frontend
-```
-
-API: http://127.0.0.1:8000, frontend: http://127.0.0.1:5500
-
-Frontend musi być otwierany pod adresem `http://127.0.0.1:5500`. Ten origin jest
-wpisany w konfiguracji CORS. Adres `http://localhost:5500` jest innym origin.
+Aplikacja: http://127.0.0.1:8000/ (dokumentacja API: http://127.0.0.1:8000/docs).
 
 Konfiguracja: zmienne środowiskowe z prefiksem `TASKBOARD_` albo plik `.env`
 (wzór w `.env.example`). Bez konfiguracji obowiązują wartości domyślne:
@@ -54,11 +45,10 @@ Konfiguracja: zmienne środowiskowe z prefiksem `TASKBOARD_` albo plik `.env`
 | Zmienna | Domyślnie |
 |---|---|
 | `TASKBOARD_APP_TITLE` | `TaskBoard` |
-| `TASKBOARD_CORS_ORIGINS` | `["http://127.0.0.1:5500"]` |
 | `TASKBOARD_DATABASE_URL` | `postgresql+psycopg://taskboard:taskboard@127.0.0.1:5432/taskboard` |
 | `TASKBOARD_DATABASE_ECHO` | `false` |
 
-Kontrola kontraktu, przy uruchomionym API:
+Kontrola kontraktu, przy uruchomionym serwerze:
 
 ```bash
 ./check-api.sh
@@ -83,7 +73,7 @@ Kontrola kontraktu, przy uruchomionym API:
 
 Parametry `GET /tasks`: `status`, `project_id`, `assignee_id`, `limit` (1-100, domyślnie 20), `offset` (>= 0, domyślnie 0).
 
-Pomocnicze: `GET /`, `GET /health`, dokumentacja `GET /docs`.
+Pomocnicze: `GET /health`, dokumentacja `GET /docs`.
 
 ### Decyzje projektowe
 
@@ -99,7 +89,7 @@ Pomocnicze: `GET /`, `GET /health`, dokumentacja `GET /docs`.
 
 | Moduł | Odpowiedzialność |
 |---|---|
-| `app/main.py` | utworzenie aplikacji, CORS, rejestracja routerów i handlerów |
+| `app/main.py` | utworzenie aplikacji, rejestracja routerów, handlerów i plików statycznych `frontend/` |
 | `app/routers/` | HTTP: ścieżki, statusy, nagłówki, parametry zapytań |
 | `app/schemas.py` | kontrakt danych wejścia i wyjścia (Pydantic) |
 | `app/services.py` | reguły domeny, transakcje i zapytania SQLAlchemy |
@@ -115,13 +105,17 @@ Pomocnicze: `GET /`, `GET /health`, dokumentacja `GET /docs`.
 
 | Plik | Odpowiedzialność |
 |---|---|
-| `frontend/js/api.js` | komunikacja z API |
-| `frontend/js/ui.js` | operacje na DOM |
-| `frontend/js/main.js` | obsługa zdarzeń, połączenie obu modułów |
+| `frontend/index.html` | dokument HTML z kontenerem `#app` |
+| `frontend/styles.css` | arkusz stylów |
+| `frontend/vendor/vue.esm-browser.js` | moduł ES Vue 3 z kompilatorem szablonów |
+| `frontend/js/main.js` | uruchomienie aplikacji Vue |
+| `frontend/js/api.js` | komunikacja z API i formatowanie błędów |
+| `frontend/js/App.js` | stan aplikacji, lista projektów i zadań, formularz dodawania |
+| `frontend/js/TaskItem.js` | komponent pojedynczego zadania (zmiana statusu i usuwanie) |
 
 ## Stan projektu
 
-Po laboratorium 6: dane są przechowywane trwale w PostgreSQL 18 (kontener
-`taskboard-db` z wolumenem `taskboard-pgdata`), schemat powstaje z migracji
-Alembic, serwisy operują na sesji SQLAlchemy z transakcjami, a lista zadań
-obsługuje paginację (`limit` i `offset`).
+Po laboratorium 7: frontend przepisany na Vue 3 (moduły ES bez build step)
+i serwowany bezpośrednio przez FastAPI spod adresu `http://127.0.0.1:8000/`
+(jeden origin, bez CORS). Aplikacja obsługuje wybór projektu, dodawanie zadań,
+zmianę statusu, usuwanie oraz stany loading, error i empty.

@@ -19,17 +19,22 @@ async function request(path, options = {}) {
   return response;
 }
 
-export async function fetchTasks({ projectId, status }) {
-  const params = new URLSearchParams({ project_id: projectId });
-  if (status) {
-    params.set("status", status);
+export function describeError(error) {
+  if (error instanceof ApiError) {
+    const fields = error.errors.map((item) => `${item.field}: ${item.message}`);
+    return [`Serwer odrzucił żądanie (${error.status}): ${error.message}`, ...fields].join("\n");
   }
-  const response = await request(`/tasks?${params}`);
-  const data = await response.json();
-  return {
-    items: data.items,
-    totalHeader: response.headers.get("X-Total-Count"),
-  };
+  return "Brak połączenia z API. Sprawdź, czy serwer działa.";
+}
+
+export async function fetchProjects() {
+  const response = await request("/projects");
+  return response.json();
+}
+
+export async function fetchTasks(projectId) {
+  const response = await request(`/tasks?project_id=${projectId}`);
+  return response.json();
 }
 
 export async function createTask(task) {
@@ -37,6 +42,15 @@ export async function createTask(task) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(task),
+  });
+  return response.json();
+}
+
+export async function updateTask(taskId, changes) {
+  const response = await request(`/tasks/${taskId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(changes),
   });
   return response.json();
 }

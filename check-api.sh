@@ -37,6 +37,8 @@ TASK=$(created_id /tasks "{\"project_id\": $PROJECT, \"title\": \"Zadanie kontro
 echo "Projekt testowy: $PROJECT, zadanie testowe: $TASK"
 echo
 
+check 200 GET /
+check 200 GET /vendor/vue.esm-browser.js
 check 200 GET /users
 check 200 GET /users/1
 check 404 GET /users/999
