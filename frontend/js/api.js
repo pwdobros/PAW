@@ -1,5 +1,3 @@
-const API_URL = "http://127.0.0.1:8000";
-
 export class ApiError extends Error {
   constructor(status, message, errors = []) {
     super(message);
@@ -9,7 +7,7 @@ export class ApiError extends Error {
 }
 
 async function request(path, options = {}) {
-  const response = await fetch(`${API_URL}${path}`, options);
+  const response = await fetch(path, options);
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
     throw new ApiError(
