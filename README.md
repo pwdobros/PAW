@@ -47,6 +47,7 @@ Konfiguracja: zmienne środowiskowe z prefiksem `TASKBOARD_` albo plik `.env`
 | `TASKBOARD_APP_TITLE` | `TaskBoard` |
 | `TASKBOARD_DATABASE_URL` | `postgresql+psycopg://taskboard:taskboard@127.0.0.1:5432/taskboard` |
 | `TASKBOARD_DATABASE_ECHO` | `false` |
+| `TASKBOARD_SESSION_COOKIE_SECURE` | `true` |
 
 Kontrola kontraktu, przy uruchomionym serwerze:
 
@@ -56,20 +57,27 @@ Kontrola kontraktu, przy uruchomionym serwerze:
 
 ## Endpointy
 
+Endpointy zasobów (`/projects`, `/users`, `/tasks`) oraz `GET /auth/me` wymagają
+zalogowania (cookie sesji `taskboard_session`). Bez poprawnej sesji zwracają `401`.
+
 | Metoda | Ścieżka | Sukces | Błędy |
 |---|---|---|---|
-| GET | `/projects` | 200 | |
-| POST | `/projects` | 201 | 409, 422 |
-| GET | `/projects/{project_id}` | 200 | 404 |
-| PATCH | `/projects/{project_id}` | 200 | 404, 409, 422 |
-| DELETE | `/projects/{project_id}` | 204 | 404, 409 |
-| GET | `/users` | 200 | |
-| GET | `/users/{user_id}` | 200 | 404 |
-| GET | `/tasks` | 200 | 422 |
-| POST | `/tasks` | 201 | 400, 409, 422 |
-| GET | `/tasks/{task_id}` | 200 | 404 |
-| PATCH | `/tasks/{task_id}` | 200 | 400, 404, 409, 422 |
-| DELETE | `/tasks/{task_id}` | 204 | 404 |
+| POST | `/auth/register` | 201 | 409, 422 |
+| POST | `/auth/login` | 200 | 401, 422 |
+| GET | `/auth/me` | 200 | 401 |
+| POST | `/auth/logout` | 204 | |
+| GET | `/projects` | 200 | 401 |
+| POST | `/projects` | 201 | 401, 409, 422 |
+| GET | `/projects/{project_id}` | 200 | 401, 404 |
+| PATCH | `/projects/{project_id}` | 200 | 401, 404, 409, 422 |
+| DELETE | `/projects/{project_id}` | 204 | 401, 404, 409 |
+| GET | `/users` | 200 | 401 |
+| GET | `/users/{user_id}` | 200 | 401, 404 |
+| GET | `/tasks` | 200 | 401, 422 |
+| POST | `/tasks` | 201 | 400, 401, 409, 422 |
+| GET | `/tasks/{task_id}` | 200 | 401, 404 |
+| PATCH | `/tasks/{task_id}` | 200 | 400, 401, 404, 409, 422 |
+| DELETE | `/tasks/{task_id}` | 204 | 401, 404 |
 
 Parametry `GET /tasks`: `status`, `project_id`, `assignee_id`, `limit` (1-100, domyślnie 20), `offset` (>= 0, domyślnie 0).
 
@@ -79,7 +87,8 @@ Pomocnicze: `GET /health`, dokumentacja `GET /docs`.
 
 - Zadanie należy do projektu. Relację wyraża filtr `GET /tasks?project_id=1`, a nie zagnieżdżenie `/projects/1/tasks`.
 - Zadanie zmieniamy przez PATCH. PUT zostaje usunięty.
-- Użytkownicy są tylko do odczytu. Tworzenie kont wymaga rejestracji (zajęcia 8).
+- Konta użytkowników tworzone są przez `POST /auth/register`, z hasłem hashowanym algorytmem Argon2id (15–128 znaków). Użytkownicy startowi bez hasła nie mogą się zalogować.
+- Sesje są przechowywane po stronie serwera w tabeli `sessions`, a przeglądarka otrzymuje losowy token w cookie `taskboard_session` (`HttpOnly`, `Secure`, `SameSite=lax`).
 - Tytuł zadania jest unikalny w obrębie projektu.
 - Projektu z zadaniami nie można usunąć (409).
 - Odwołanie w ciele żądania do nieistniejącego projektu lub użytkownika to 422, a nie 404.
@@ -89,15 +98,16 @@ Pomocnicze: `GET /health`, dokumentacja `GET /docs`.
 
 | Moduł | Odpowiedzialność |
 |---|---|
-| `app/main.py` | utworzenie aplikacji, rejestracja routerów, handlerów i plików statycznych `frontend/` |
-| `app/routers/` | HTTP: ścieżki, statusy, nagłówki, parametry zapytań |
+| `app/main.py` | utworzenie aplikacji, rejestracja routerów (z ochroną sesją), handlerów i plików statycznych `frontend/` |
+| `app/routers/` | HTTP: ścieżki, statusy, nagłówki, cookies, parametry zapytań (`auth.py`, `users.py`, `projects.py`, `tasks.py`) |
 | `app/schemas.py` | kontrakt danych wejścia i wyjścia (Pydantic) |
-| `app/services.py` | reguły domeny, transakcje i zapytania SQLAlchemy |
-| `app/models.py` | modele tabel ORM (`users`, `projects`, `tasks`) |
+| `app/services.py` | reguły domeny, autoryzacja (`AuthService`), transakcje i zapytania SQLAlchemy |
+| `app/models.py` | modele tabel ORM (`users`, `projects`, `tasks`, `sessions`) |
+| `app/security.py` | hashowanie i weryfikacja haseł (Argon2id), generowanie tokenów sesji |
 | `app/db.py` | `engine` SQLAlchemy i zależność sesji `get_session()` |
 | `app/seed.py` | skrypt ładujący dane startowe do pustej bazy |
-| `app/dependencies.py` | dostarczanie sesji i serwisów endpointom przez `Depends()` |
-| `app/errors.py` | wyjątki domenowe, Problem Details |
+| `app/dependencies.py` | dostarczanie sesji, serwisów i bieżącego użytkownika (`get_current_user`) przez `Depends()` |
+| `app/errors.py` | wyjątki domenowe (`UnauthorizedError`, itp.), Problem Details |
 | `app/config.py` | konfiguracja ze zmiennych `TASKBOARD_*` |
 | `migrations/` | migracje schematu bazy (Alembic) |
 
@@ -109,13 +119,14 @@ Pomocnicze: `GET /health`, dokumentacja `GET /docs`.
 | `frontend/styles.css` | arkusz stylów |
 | `frontend/vendor/vue.esm-browser.js` | moduł ES Vue 3 z kompilatorem szablonów |
 | `frontend/js/main.js` | uruchomienie aplikacji Vue |
-| `frontend/js/api.js` | komunikacja z API i formatowanie błędów |
-| `frontend/js/App.js` | stan aplikacji, lista projektów i zadań, formularz dodawania |
+| `frontend/js/api.js` | komunikacja z API (sesja, zadania, projekty) i formatowanie błędów |
+| `frontend/js/App.js` | stan aplikacji, weryfikacja sesji przy starcie, lista zadań, wylogowanie |
+| `frontend/js/LoginForm.js` | formularz logowania i rejestracji konta |
 | `frontend/js/TaskItem.js` | komponent pojedynczego zadania (zmiana statusu i usuwanie) |
 
 ## Stan projektu
 
-Po laboratorium 7: frontend przepisany na Vue 3 (moduły ES bez build step)
-i serwowany bezpośrednio przez FastAPI spod adresu `http://127.0.0.1:8000/`
-(jeden origin, bez CORS). Aplikacja obsługuje wybór projektu, dodawanie zadań,
-zmianę statusu, usuwanie oraz stany loading, error i empty.
+Po laboratorium 8: aplikacja posiada rejestrację z hashowaniem haseł Argon2id,
+logowanie z sesją w bazie danych i cookie `HttpOnly` / `Secure` / `SameSite=lax`,
+ochronę endpointów zasobów (`401` bez sesji) oraz obsługę logowania,
+rejestracji i wylogowania w interfejsie Vue 3.
