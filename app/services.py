@@ -2,15 +2,18 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.errors import ConflictError, InvalidReferenceError, NotFoundError
-from app.models import Project, Task, User
+from app.models import Project, Task, User, UserSession
 from app.schemas import (
+    LoginRequest,
     ProjectCreate,
     ProjectOut,
     ProjectUpdate,
     Status,
     TaskCreate,
     TaskUpdate,
+    UserRegister,
 )
+from app.security import hash_password, new_session_token, verify_password
 
 
 class TaskService:
@@ -151,3 +154,19 @@ class ProjectService:
             description=project.description,
             task_count=task_count,
         )
+
+
+class AuthService:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def register(self, data: UserRegister) -> User:
+        if self._find_by_email(data.email) is not None:
+            raise ConflictError("Konto z tym adresem e-mail już istnieje")
+        user = User(name=data.name, email=data.email, password_hash=hash_password(data.password))
+        self.session.add(user)
+        self.session.commit()
+        return user
+
+    def _find_by_email(self, email: str) -> User | None:
+        return self.session.scalar(select(User).where(User.email == email))
