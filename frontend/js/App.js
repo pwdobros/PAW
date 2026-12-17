@@ -16,6 +16,7 @@ export default {
     const error = ref("");
     const title = ref("");
     const priority = ref("medium");
+    const projectName = ref("");
 
     function handleError(e) {
       if (e instanceof api.ApiError && e.status === 401) {
@@ -75,6 +76,17 @@ export default {
       }
     }
 
+    async function addProject() {
+      try {
+        const project = await api.createProject({ name: projectName.value });
+        projectName.value = "";
+        projects.value = await api.fetchProjects();
+        projectId.value = project.id;
+      } catch (e) {
+        handleError(e);
+      }
+    }
+
     async function addTask() {
       try {
         await api.createTask({
@@ -124,7 +136,9 @@ export default {
       error,
       title,
       priority,
+      projectName,
       addTask,
+      addProject,
       changeStatus,
       removeTask,
     };
@@ -141,22 +155,34 @@ export default {
     <p v-if="checkingSession" class="message">Sprawdzanie sesji...</p>
     <LoginForm v-else-if="!user" @logged-in="onLoggedIn" />
     <main v-else class="layout">
-      <section class="panel">
-        <h2>Nowe zadanie</h2>
-        <form class="task-form" @submit.prevent="addTask">
-          <label for="title">Tytuł</label>
-          <input id="title" v-model="title" required>
+      <div class="sidebar">
+        <section class="panel">
+          <h2>Nowe zadanie</h2>
+          <form class="task-form" @submit.prevent="addTask">
+            <label for="title">Tytuł</label>
+            <input id="title" v-model="title" required>
 
-          <label for="priority">Priorytet</label>
-          <select id="priority" v-model="priority">
-            <option value="low">low</option>
-            <option value="medium">medium</option>
-            <option value="high">high</option>
-          </select>
+            <label for="priority">Priorytet</label>
+            <select id="priority" v-model="priority">
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+            </select>
 
-          <button type="submit" :disabled="projectId === null">Dodaj</button>
-        </form>
-      </section>
+            <button type="submit" :disabled="projectId === null">Dodaj</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <h2>Nowy projekt</h2>
+          <form class="task-form" @submit.prevent="addProject">
+            <label for="project-name">Nazwa</label>
+            <input id="project-name" v-model="projectName" required>
+
+            <button type="submit">Utwórz projekt</button>
+          </form>
+        </section>
+      </div>
 
       <section class="panel">
         <div class="panel-header">
@@ -169,7 +195,8 @@ export default {
         </div>
 
         <p v-if="error" class="message message-error">{{ error }}</p>
-        <p v-if="loading" class="message">Ładowanie...</p>
+        <p v-if="projects.length === 0" class="message">Nie należysz do żadnego projektu. Utwórz projekt albo poproś właściciela o dodanie.</p>
+        <p v-else-if="loading" class="message">Ładowanie...</p>
         <p v-else-if="tasks.length === 0 && !error" class="message">Brak zadań w tym projekcie.</p>
         <ul v-else class="task-list">
           <TaskItem
